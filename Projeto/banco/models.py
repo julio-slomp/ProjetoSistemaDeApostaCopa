@@ -1,4 +1,3 @@
-
 from datetime import date, datetime
 
 from sqlalchemy import (
@@ -13,7 +12,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from enums import ResultadoPartida, StatusAposta, StatusPartida, TipoAposta
+from banco.enums import ResultadoPartida, StatusAposta, StatusPartida, TipoAposta
 
 
 class Base(DeclarativeBase):
@@ -38,9 +37,35 @@ class Usuario(Base):
     apostas: Mapped[list["Aposta"]] = relationship(
         back_populates="usuario", cascade="all, delete-orphan"
     )
+    sessoes: Mapped[list["Sessao"]] = relationship(
+        back_populates="usuario", cascade="all, delete-orphan"
+    )
 
     def __repr__(self) -> str:
         return f"<Usuario id={self.id} login={self.login!r} pontuacao={self.pontuacao}>"
+
+
+class Sessao(Base):
+    """
+    Sessão de login de um Usuário (não do Administrador, que usa a
+    ADMIN_API_KEY fixa). Um token opaco e aleatório identifica a sessão;
+    "logout" é simplesmente apagar essa linha, o que invalida o token na
+    hora — diferente de um JWT stateless, aqui dá pra realmente revogar
+    o acesso, incluindo automaticamente quando o usuário é excluído
+    (cascade) ou quando ele cancela a participação.
+    """
+
+    __tablename__ = "sessao"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    id_usuario: Mapped[int] = mapped_column(ForeignKey("usuario.id"), nullable=False)
+    criada_em: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+    usuario: Mapped["Usuario"] = relationship(back_populates="sessoes")
+
+    def __repr__(self) -> str:
+        return f"<Sessao id={self.id} usuario={self.id_usuario}>"
 
 
 class Administrador(Base):
@@ -64,6 +89,13 @@ class Selecao(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     nome: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
 
+    # id do time na API externa (football-data.org). Permite reconhecer a
+    # mesma seleção em sincronizações futuras sem depender do nome vir
+    # escrito de forma idêntica toda vez.
+    id_externo: Mapped[int | None] = mapped_column(
+        Integer, unique=True, nullable=True
+    )
+
     def __repr__(self) -> str:
         return f"<Selecao id={self.id} nome={self.nome!r}>"
 
@@ -75,7 +107,13 @@ class Partida(Base):
     id_selecao1: Mapped[int] = mapped_column(ForeignKey("selecao.id"), nullable=False)
     id_selecao2: Mapped[int] = mapped_column(ForeignKey("selecao.id"), nullable=False)
 
-   
+    # id da partida na API externa (football-data.org). Usado para
+    # sincronizar sem criar duplicata e para depois buscar o resultado
+    # dessa mesma partida.
+    id_externo: Mapped[int | None] = mapped_column(
+        Integer, unique=True, nullable=True
+    )
+
     odd_vitoria1: Mapped[float] = mapped_column(Float, nullable=False)
     odd_vitoria2: Mapped[float] = mapped_column(Float, nullable=False)
     odd_empate: Mapped[float] = mapped_column(Float, nullable=False)
